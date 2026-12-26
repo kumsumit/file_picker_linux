@@ -1,3 +1,9 @@
+## Unreleased
+
+- **BREAKING CHANGE**: `PlatformFile.xFile` now returns a `cross_file` 0.4 `XFile`, whose API differs from 0.3.
+- **BREAKING CHANGE**: Requires Flutter 3.50 and Dart 3.14 or newer.
+- For a file created with `fromPath(path, bytes: bytes)`, `xFile` now reads from disk. `readAsBytes()` and `readAsByteStream()` still return `bytes`.
+
 ## 2.1.0
 
 - `saveFile()` filters the save dialog by `LinuxOptions.saveExtensions`.
