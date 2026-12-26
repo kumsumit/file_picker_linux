@@ -22,6 +22,8 @@ class FilePickerLinux extends FilePickerPlatform {
   }
 
   static const String destination = 'org.freedesktop.portal.Desktop';
+  static int _nextRequestToken = 0;
+
   DBusClient? _client;
   OrgFreedesktopPortalFileChooser? _xdpChooser;
 
@@ -51,6 +53,7 @@ class FilePickerLinux extends FilePickerPlatform {
     Function(FilePickerStatus)? onFileLoading,
     int compressionQuality = 0,
     AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
     WindowsOptions windowsOptions = const WindowsOptions(),
     LinuxOptions linuxOptions = const FilePickerLinuxOptions(),
     WebOptions webOptions = const WebOptions(),
@@ -77,6 +80,7 @@ class FilePickerLinux extends FilePickerPlatform {
     Function(FilePickerStatus)? onFileLoading,
     int compressionQuality = 0,
     AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
     WindowsOptions windowsOptions = const WindowsOptions(),
     LinuxOptions linuxOptions = const FilePickerLinuxOptions(),
     WebOptions webOptions = const WebOptions(),
@@ -103,61 +107,21 @@ class FilePickerLinux extends FilePickerPlatform {
     int compressionQuality = 0,
     LinuxOptions linuxOptions = const FilePickerLinuxOptions(),
   }) async {
-    final FilePickerLinuxOptions options = switch (linuxOptions) {
-      FilePickerLinuxOptions opts => opts,
-      _ => const FilePickerLinuxOptions(),
-    };
-
-    final filter = Filter(type, allowedExtensions);
-    Map<String, DBusValue> xdpOption = {
-      'handle_token': DBusString('flutter_picker'),
-      'multiple': DBusBoolean(allowMultiple),
-      'modal': DBusBoolean(options.lockParentWindow),
-      'filters': filter.toDBusArray(),
-    };
-
-    if (linuxOptions.acceptLabel != null) {
-      xdpOption["accept_label"] = DBusString(linuxOptions.acceptLabel!);
-    }
-
-    if (initialDirectory != null) {
-      final Uint8List tmp = _encodeDirectory(initialDirectory);
-      DBusArray directory = DBusArray.byte(tmp);
-      xdpOption["current_folder"] = directory;
-    }
+    final options = resolveOptions(linuxOptions);
 
     final replyPath = await xdpChooser.callOpenFile(
-      _formatParentWindow(options.parentWindow),
+      formatParentWindow(options.parentWindow),
       dialogTitle ?? "flutter picker",
-      xdpOption,
+      openFileOptions(
+        options,
+        allowMultiple: allowMultiple,
+        filter: Filter(type, allowedExtensions),
+        initialDirectory: initialDirectory,
+      ),
     );
 
-    List<Uri> uriPaths = [];
-
-    final request = OrgFreedesktopPortalRequest(
-      client,
-      destination,
-      path: replyPath,
-    );
-
-    await for (var response in request.response) {
-      final status = response.response;
-      if (status != 0) {
-        return [];
-      }
-      final result = response.results;
-      uriPaths =
-          result["uris"]
-              ?.asArray()
-              .map((data) => Uri.parse(data.asString()))
-              .toList() ??
-          [];
-      break;
-    }
-
-    return [
-      for (final uri in uriPaths) LinuxPlatformFile.fromPath(uri.toFilePath()),
-    ];
+    final paths = await _awaitPaths(replyPath) ?? [];
+    return [for (final path in paths) LinuxPlatformFile.fromPath(path)];
   }
 
   @override
@@ -173,7 +137,7 @@ class FilePickerLinux extends FilePickerPlatform {
       type: type,
       allowedExtensions: allowedExtensions,
     );
-    return files.map((e) => e.uri.path).toList();
+    return files.map((e) => e.path).nonNulls.toList();
   }
 
   @override
@@ -185,51 +149,15 @@ class FilePickerLinux extends FilePickerPlatform {
     LinuxOptions linuxOptions = const FilePickerLinuxOptions(),
     WebOptions webOptions = const WebOptions(),
   }) async {
-    final FilePickerLinuxOptions options = switch (linuxOptions) {
-      FilePickerLinuxOptions opts => opts,
-      _ => const FilePickerLinuxOptions(),
-    };
+    final options = resolveOptions(linuxOptions);
 
-    Map<String, DBusValue> xdpOption = {
-      'handle_token': DBusString('flutter_picker'),
-      'directory': DBusBoolean(true),
-      'modal': DBusBoolean(options.lockParentWindow),
-    };
-    if (initialDirectory != null) {
-      final Uint8List tmp = _encodeDirectory(initialDirectory);
-      DBusArray directory = DBusArray.byte(tmp);
-      xdpOption["current_folder"] = directory;
-    }
     final replyPath = await xdpChooser.callOpenFile(
-      _formatParentWindow(options.parentWindow),
+      formatParentWindow(options.parentWindow),
       dialogTitle ?? "flutter picker",
-      xdpOption,
+      directoryOptions(options, initialDirectory: initialDirectory),
     );
 
-    List<Uri> uriPaths = [];
-
-    final request = OrgFreedesktopPortalRequest(
-      client,
-      destination,
-      path: replyPath,
-    );
-
-    await for (var response in request.response) {
-      final status = response.response;
-      if (status != 0) {
-        return null;
-      }
-      final result = response.results;
-      uriPaths =
-          result["uris"]
-              ?.asArray()
-              .map((data) => Uri.parse(data.asString()))
-              .toList() ??
-          [];
-      break;
-    }
-
-    return uriPaths.firstOrNull?.toFilePath();
+    return (await _awaitPaths(replyPath))?.firstOrNull;
   }
 
   @override
@@ -239,55 +167,31 @@ class FilePickerLinux extends FilePickerPlatform {
     required String mimeType,
     String? dialogTitle,
     String? initialDirectory,
+    List<String>? allowedExtensions,
     Function(FilePickerStatus)? onFileSaving,
+    DarwinOptions darwinOptions = const DarwinOptions(),
     WindowsOptions windowsOptions = const WindowsOptions(),
     LinuxOptions linuxOptions = const FilePickerLinuxOptions(),
     WebOptions webOptions = const WebOptions(),
   }) async {
-    final FilePickerLinuxOptions options = switch (linuxOptions) {
-      FilePickerLinuxOptions opts => opts,
-      _ => const FilePickerLinuxOptions(),
-    };
-
-    Map<String, DBusValue> xdpOption = {
-      'handle_token': DBusString('flutter_picker'),
-      'current_name': DBusString(fileName),
-      'modal': DBusBoolean(options.lockParentWindow),
-    };
-    if (initialDirectory != null) {
-      final Uint8List tmp = _encodeDirectory(initialDirectory);
-      DBusArray directory = DBusArray.byte(tmp);
-      xdpOption["current_folder"] = directory;
-    }
+    final options = resolveOptions(linuxOptions);
+    final extensions = options.saveExtensions ?? allowedExtensions;
 
     final replyPath = await xdpChooser.callSaveFile(
-      _formatParentWindow(options.parentWindow),
+      formatParentWindow(options.parentWindow),
       dialogTitle ?? "flutter picker",
-      xdpOption,
-    );
-    final request = OrgFreedesktopPortalRequest(
-      client,
-      destination,
-      path: replyPath,
+      saveFileOptions(
+        options,
+        fileName: fileName,
+        initialDirectory: initialDirectory,
+        filter: Filter(
+          extensions?.isNotEmpty ?? false ? FileType.custom : FileType.any,
+          extensions,
+        ),
+      ),
     );
 
-    List<Uri> saveUris = [];
-    await for (var response in request.response) {
-      final status = response.response;
-      if (status != 0) {
-        return null;
-      }
-      final result = response.results;
-      saveUris =
-          result["uris"]
-              ?.asArray()
-              .map((data) => Uri.parse(data.asString()))
-              .toList() ??
-          saveUris;
-      break;
-    }
-
-    final savedFilePath = saveUris.firstOrNull?.toFilePath();
+    final savedFilePath = (await _awaitPaths(replyPath))?.firstOrNull;
 
     if (savedFilePath != null) {
       final file = File(savedFilePath);
@@ -298,11 +202,122 @@ class FilePickerLinux extends FilePickerPlatform {
     return null;
   }
 
-  Uint8List _encodeDirectory(String initialDirectory) {
-    return Uint8List.fromList([...utf8.encode(initialDirectory), 0]);
+  /// Waits for the portal's response to the request at [replyPath] and
+  /// returns the chosen paths, or `null` if the user cancelled or the
+  /// request failed.
+  Future<List<String>?> _awaitPaths(DBusObjectPath replyPath) async {
+    final request = OrgFreedesktopPortalRequest(
+      client,
+      destination,
+      path: replyPath,
+    );
+    await for (final response in request.response) {
+      return pathsFromResponse(response.response, response.results);
+    }
+    return null;
   }
 
-  static String _formatParentWindow(String? parentWindow) {
+  /// The options every portal request shares.
+  static Map<String, DBusValue> _requestOptions(
+    FilePickerLinuxOptions options,
+    String? initialDirectory,
+  ) {
+    return {
+      'handle_token': DBusString('flutter_picker_${_nextRequestToken++}'),
+      'modal': DBusBoolean(options.lockParentWindow),
+      if (initialDirectory != null)
+        // The portal expects a null terminated byte string.
+        'current_folder': DBusArray.byte(
+          Uint8List.fromList([...utf8.encode(initialDirectory), 0]),
+        ),
+    };
+  }
+
+  /// The portal options to pick files with.
+  @visibleForTesting
+  static Map<String, DBusValue> openFileOptions(
+    FilePickerLinuxOptions options, {
+    required bool allowMultiple,
+    required Filter filter,
+    String? initialDirectory,
+  }) {
+    return {
+      ..._requestOptions(options, initialDirectory),
+      'multiple': DBusBoolean(allowMultiple),
+      'filters': filter.toDBusArray(),
+      if (options.acceptLabel case final acceptLabel?)
+        'accept_label': DBusString(acceptLabel),
+    };
+  }
+
+  /// The portal options to pick a directory with.
+  @visibleForTesting
+  static Map<String, DBusValue> directoryOptions(
+    FilePickerLinuxOptions options, {
+    String? initialDirectory,
+  }) {
+    return {
+      ..._requestOptions(options, initialDirectory),
+      'directory': DBusBoolean(true),
+    };
+  }
+
+  /// The portal options to save [fileName] with.
+  @visibleForTesting
+  static Map<String, DBusValue> saveFileOptions(
+    FilePickerLinuxOptions options, {
+    required String fileName,
+    String? initialDirectory,
+    Filter? filter,
+  }) {
+    return {
+      ..._requestOptions(options, initialDirectory),
+      'current_name': DBusString(fileName),
+      if (filter != null && filter.info.isNotEmpty)
+        'filters': filter.toDBusArray(),
+    };
+  }
+
+  /// The file paths in a portal response, or `null` if [status] says the
+  /// user cancelled (1) or the request failed (2).
+  @visibleForTesting
+  static List<String>? pathsFromResponse(
+    int status,
+    Map<String, DBusValue> results,
+  ) {
+    if (status != 0) {
+      return null;
+    }
+    return results['uris']
+            ?.asArray()
+            .map((uri) => Uri.parse(uri.asString()).toFilePath())
+            .toList() ??
+        [];
+  }
+
+  /// Narrows [linuxOptions] to the Linux specific type the portal calls need.
+  ///
+  /// Callers may pass either a plain [LinuxOptions] or a
+  /// [FilePickerLinuxOptions]. Only the latter carries `parentWindow`, but
+  /// everything the supertype defines has to survive the narrowing, otherwise
+  /// options set by the caller are silently dropped on the way to the portal.
+  @visibleForTesting
+  static FilePickerLinuxOptions resolveOptions(LinuxOptions linuxOptions) {
+    return switch (linuxOptions) {
+      FilePickerLinuxOptions opts => opts,
+      _ => FilePickerLinuxOptions(
+        acceptLabel: linuxOptions.acceptLabel,
+        saveExtensions: linuxOptions.saveExtensions,
+        lockParentWindow: linuxOptions.lockParentWindow,
+      ),
+    };
+  }
+
+  /// The `parent_window` identifier for [parentWindow], accepting an X11
+  /// window id in hex or decimal, or an already prefixed `x11:` or
+  /// `wayland:` handle.
+  @visibleForTesting
+  static String formatParentWindow(String? parentWindow) {
     if (parentWindow == null || parentWindow.trim().isEmpty) {
       return '';
     }

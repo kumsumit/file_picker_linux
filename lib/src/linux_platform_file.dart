@@ -14,8 +14,10 @@ base class LinuxPlatformFile extends PlatformFile {
     required this.uri,
     XFile? xFile,
     int? bytesLength,
+    Uint8List? bytes,
   }) : _xFile = xFile,
-       _bytesLength = bytesLength;
+       _bytesLength = bytesLength,
+       _bytes = bytes;
 
   factory LinuxPlatformFile.fromPath(String path, {Uint8List? bytes}) {
     if (path.isEmpty) {
@@ -28,7 +30,7 @@ base class LinuxPlatformFile extends PlatformFile {
     return LinuxPlatformFile(
       name: name,
       uri: uri,
-      xFile: XFile(path, name: name, bytes: bytes),
+      bytes: bytes,
       bytesLength: bytes?.lengthInBytes,
     );
   }
@@ -41,35 +43,47 @@ base class LinuxPlatformFile extends PlatformFile {
 
   final XFile? _xFile;
   final int? _bytesLength;
+  final Uint8List? _bytes;
 
   @override
   XFile get xFile {
     final file = _xFile;
     if (file != null) return file;
     if (uri.scheme == 'file') {
-      return XFile(uri.toFilePath(), name: name);
+      return XFile.fileSystem(path: uri.toFilePath());
     }
-    return XFile(uri.toString(), name: name);
+    return XFile.scopedStorage(uri: uri.toString());
+  }
+
+  /// Only known when this file was created with its bytes already in hand.
+  ///
+  /// XDG Desktop Portals return a path and no size, so a picked file reports
+  /// `null` here and [length] has to read the file to answer.
+  @override
+  int? lengthSync() {
+    return _bytesLength;
   }
 
   @override
-  Future<int> length() async {
+  Future<int?> length() async {
     final len = _bytesLength;
-    if (len != null && len > 0) return len;
+    if (len != null) return len;
     try {
       return await xFile.length();
     } catch (_) {
-      return 0;
+      return null;
     }
   }
 
   @override
   Future<Uint8List> readAsBytes() async {
-    return xFile.readAsBytes();
+    return _bytes ?? await xFile.readAsBytes();
   }
 
   @override
   Stream<Uint8List> readAsByteStream() {
+    final bytes = _bytes;
+    if (bytes != null) return Stream.value(bytes);
     return xFile.openRead();
   }
 
